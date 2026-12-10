@@ -153,7 +153,7 @@ def test_node_remembers_across_restarts(tmp_path):
 
 def test_wire_input_is_cleaned():
     junk = [{"url": "javascript:alert(1)"}, {"url": 42}, "x", {"url": "https://ok.example", "title": "t" * 999}]
-    assert clean(junk) == [{"url": "https://ok.example", "title": "t" * 300, "snippet": ""}]
+    assert clean(junk) == [{"url": "https://ok.example", "title": "t" * 200, "snippet": ""}]
     assert clean("not a list") == []
 
 
@@ -198,3 +198,54 @@ def test_mcp_server_speaks_json_rpc_over_stdio(tmp_path):
     assert tools["result"]["tools"][0]["name"] == "web_search"
     assert len(json.loads(call["result"]["content"][0]["text"])) == 10
     assert error["error"]["code"] == -32601
+
+
+def test_stale_results_are_refreshed_and_keep_their_ratings():
+    engine = Engine()
+    node, url = start(upstream=engine, fresh=1)
+    web = client(url)
+    page = web.search("q")
+    web.rate("q", [page[0]["url"]])
+    for hit in node.cache.data["q"].values():
+        hit["t"] -= 2 * 86400  # two days pass
+    assert web.search("q")[0] == page[0]
+    assert engine.calls == ["q", "q"]
+    assert node.cache.data["q"][page[0]["url"]]["likes"] == 1
+
+
+def test_the_node_that_answered_serves_the_next_page():
+    _, a = start()
+    _, b = start(upstream=Engine())
+    web = Client([a, b], secret="x")
+    first = web.search("q")
+    second = web.search("q", 1, useful=[])
+    assert web.nodes[0] == b and len(second) == 10 and not set(urls(first)) & set(urls(second))
+
+
+def test_only_peers_that_answered_are_recommended():
+    node, url = start()
+    reply = node.handle({"peer": "http://ghost.example:1"})
+    assert "http://ghost.example:1" in node.peers.nodes and reply["peers"] == []
+
+
+def test_nodes_share_whole_lists_with_nodes_and_pages_with_agents():
+    _, far = start(upstream=Engine(25))
+    near, url = start(peers=[far])
+    web = client(url)
+    web.search("q")
+    assert len(near.cache.get("q")) == 25
+    assert len(web.search("q", 1, useful=[])) == 10
+
+
+def test_rejected_answers_do_not_loop():
+    calls = []
+
+    def bad_engine(q):
+        calls.append(q)
+        return [{"url": "/relative/link"}]
+
+    node, url = start()
+    node.wanted["q"] = 1
+    client(url, backward=bad_engine).post(url, {})
+    time.sleep(0.3)
+    assert calls == ["q"] and node.jobs() == ["q"]

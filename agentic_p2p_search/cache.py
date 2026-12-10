@@ -4,9 +4,12 @@ Ranking is Laplace's rule of succession. A result shown to agents `views` times 
 found useful `likes` times scores (likes + 1) / (views + 2). Unrated results score 1/2,
 so newcomers get a fair chance, and agents' judgement decides the rest.
 Ties keep arrival order: that is how a peer's ranking travels along with its results.
+
+Each result also remembers `t`, the last time any source vouched for it, so a node can tell stale from fresh.
 """
 
 import threading
+import time
 from collections import OrderedDict
 
 FIELDS = ("url", "title", "snippet")
@@ -22,9 +25,10 @@ def clean(results) -> list[dict]:
     if not isinstance(results, list):
         return []
     return [
-        {"url": r["url"][:2000], "title": str(r.get("title", ""))[:300], "snippet": str(r.get("snippet", ""))[:1000]}
+        {"url": r["url"], "title": str(r.get("title", ""))[:200], "snippet": str(r.get("snippet", ""))[:500]}
         for r in results[:50]
         if isinstance(r, dict) and isinstance(r.get("url"), str) and r["url"].startswith(("https://", "http://"))
+        and len(r["url"]) <= 1000
     ]
 
 
@@ -43,10 +47,13 @@ class Cache:
         self.lock = threading.Lock()
 
     def put(self, q: str, results) -> None:
+        if not (results := clean(results)):
+            return
         with self.lock:
             hits = self.data.setdefault(q, {})
-            for r in clean(results):
-                hits.setdefault(r["url"], {**r, "likes": 0, "views": 0})  # counts are earned here, never imported
+            for r in results:
+                if r["url"] in hits or len(hits) < 100:  # a query keeps at most 100 results
+                    hits.setdefault(r["url"], {**r, "likes": 0, "views": 0})["t"] = time.time()  # counts stay local
             self.data.move_to_end(q)
             while len(self.data) > self.size:
                 self.data.popitem(last=False)
@@ -55,6 +62,11 @@ class Cache:
         """Results for q, best first."""
         with self.lock:
             return [public(h) for h in sorted(self.data.get(q, {}).values(), key=score, reverse=True)]
+
+    def age(self, q: str) -> float:
+        """Seconds since a source last vouched for a result of q; infinite if none ever did."""
+        with self.lock:
+            return time.time() - max((h.get("t", 0) for h in self.data.get(q, {}).values()), default=-float("inf"))
 
     def rate(self, q: str, shown, useful) -> None:
         """An agent was shown `shown` and found `useful` useful. Silence is a vote too."""

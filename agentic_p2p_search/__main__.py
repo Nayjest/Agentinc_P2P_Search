@@ -30,6 +30,7 @@ def main(argv=None):
     node.add_argument("--url", help="public URL to announce to peers")
     node.add_argument("--peers", nargs="*", help="peer URLs (default: $APS_NODES or the public list)")
     node.add_argument("--fuzzy", type=float, default=0, help="serve similar cached queries, e.g. 0.6")
+    node.add_argument("--fresh", type=float, default=7, help="days before the upstream is asked again")
     node.add_argument("--data", default="node.json", help="where the node keeps its memory")
 
     search = cmd.add_parser("search", help="search the network, print JSON")
@@ -49,7 +50,8 @@ def main(argv=None):
     if args.cmd == "node":
         logging.basicConfig(format="%(asctime)s %(message)s")
         logging.getLogger("agentic_p2p_search").setLevel(logging.INFO)
-        Node(ENGINES.get(args.upstream), args.peers, args.url, args.free, args.fuzzy, path=args.data).serve(args.port)
+        upstream = ENGINES.get(args.upstream)
+        Node(upstream, args.peers, args.url, args.free, args.fuzzy, args.fresh, path=args.data).serve(args.port)
         return
     web = Client(backward=ENGINES.get(args.backward))
     if args.cmd == "search":

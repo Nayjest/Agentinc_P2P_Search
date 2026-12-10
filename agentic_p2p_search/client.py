@@ -27,6 +27,7 @@ class Client:
         self.me = me  # our public URL, if we are a node ourselves
         self.secret = secret or identity()
         self.timeout = timeout
+        self.alive = set()  # nodes that have answered us
         self.lock = threading.Lock()
 
     def search(self, q: str, page: int = 0, useful=None) -> list[dict]:
@@ -47,6 +48,7 @@ class Client:
             if (answer := self.post(node, msg)) is not None:
                 reply = answer
                 if answer.get("results") or msg.get("page", 0) != 0:
+                    self.rank(node, first=True)  # the next page must come from the same node
                     break
         return reply
 
@@ -57,13 +59,12 @@ class Client:
             with urlopen(request, timeout=self.timeout) as response:
                 reply = json.load(response)
         except (OSError, ValueError):
-            with self.lock:  # unlucky nodes go last
-                if node in self.nodes:
-                    self.nodes.remove(node)
-                    self.nodes.append(node)
+            self.alive.discard(node)
+            self.rank(node, first=False)
             return None
+        self.alive.add(node)
         self.learn(reply.get("peers", []))
-        if self.backward and reply.get("jobs"):
+        if self.backward and reply.get("jobs") and "answers" not in msg:  # answers never beget answers: no loops
             threading.Thread(target=self.work, args=(node, reply["jobs"]), daemon=True).start()
         return reply
 
@@ -79,11 +80,23 @@ class Client:
         if answers:
             self.post(node, {"answers": answers})
 
+    def rank(self, node: str, first: bool) -> None:
+        """Whoever answers goes first, whoever fails goes last."""
+        with self.lock:
+            if node in self.nodes:
+                self.nodes.remove(node)
+                self.nodes.insert(0 if first else len(self.nodes), node)
+
+    def known(self, n: int = 5) -> list[str]:
+        """Peers worth recommending: only those that have answered us."""
+        return [node for node in self.nodes if node in self.alive][:n]
+
     def learn(self, peers) -> None:
         """Peer exchange: remember the nodes we hear about. Newcomers start at the back."""
         with self.lock:
             for peer in peers:
-                if isinstance(peer, str) and peer.startswith("http") and peer != self.me and peer not in self.nodes:
+                url = isinstance(peer, str) and peer.startswith("http") and len(peer) < 200
+                if url and peer != self.me and peer not in self.nodes:
                     if len(self.nodes) >= 100:
                         self.nodes.pop()
                     self.nodes.append(peer)

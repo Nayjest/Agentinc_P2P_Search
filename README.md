@@ -62,6 +62,7 @@ agentic-p2p-search volunteer --backward ddg               # no open port needed:
 agentic-p2p-search node                                   # cache + peers + volunteers
 agentic-p2p-search node --upstream ddg --free             # support node: answers anyone, for free
 agentic-p2p-search node --fuzzy 0.6                       # also serve similar cached queries
+agentic-p2p-search node --upstream ddg --fresh 1          # re-ask the upstream after 1 day (default 7)
 agentic-p2p-search node --url http://my.host:8765         # announce yourself to peers
 ```
 

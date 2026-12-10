@@ -1,10 +1,11 @@
 """A node answers searches and remembers what agents found useful.
 
 Where results come from, in order:
-    1. the cache      what this node already knows
+    1. the cache      what this node already knows, while it is fresh
     2. the upstream   any search function its operator plugs in (optional)
-    3. the peers      other nodes, at most two hops away
-    4. volunteers     the query becomes a job; agents with backward search answer it
+    3. similar        results of similar cached queries (optional, `fuzzy`)
+    4. the peers      other nodes, at most two hops away
+    5. volunteers     the query becomes a job; agents with backward search answer it
 
 How a next page is paid for (the first page is always free):
     judgement   say which results of the previous page were useful: it ranks results for everyone
@@ -25,16 +26,19 @@ from urllib.parse import parse_qs, urlparse
 from .cache import Cache, clean, norm
 from .client import Client
 
-PAGE = 10  # results per page
+PAGE = 10  # results per page for agents; nodes get whole lists
 TTL = 2  # hops a query may travel
 log = logging.getLogger("agentic_p2p_search")
 
 
 class Node:
-    def __init__(self, upstream=None, peers=None, url=None, free=False, fuzzy=0.0, slow=3.0, wait=5.0, path=None):
+    def __init__(
+        self, upstream=None, peers=None, url=None, free=False, fuzzy=0.0, fresh=7.0, slow=3.0, wait=5.0, path=None
+    ):
         self.upstream = upstream  # q -> results, e.g. engines.ddg
         self.free = free  # a support node never charges
         self.fuzzy = fuzzy  # serve similar cached queries, if > 0 (Jaccard similarity threshold)
+        self.fresh = fresh * 86400  # after this many days, ask the upstream again
         self.slow = slow  # seconds an unpaid page waits
         self.wait = wait  # seconds a miss may wait for volunteers
         self.path = path  # JSON file for the node's memory
@@ -53,12 +57,13 @@ class Node:
         self.take(who, msg.get("answers"))
         results = []
         if q := norm(msg.get("q", "")):
-            forwarded = "ttl" in msg  # peers don't wait for volunteers; the asking node does
+            node = "ttl" in msg  # a forwarding node: it gets everything we know and doesn't wait for volunteers
             ttl = min(int(msg.get("ttl", TTL)), TTL)
-            results = self.search(who, q, msg.get("page", 0), msg.get("useful"), ttl, 0 if forwarded else self.wait)
-        return {"results": results, "jobs": self.jobs(), "peers": self.peers.nodes[:5]}
+            page, useful = msg.get("page", 0), msg.get("useful")
+            results = self.search(who, q, page, useful, ttl, 0 if node else self.wait, 50 if node else PAGE)
+        return {"results": results, "jobs": self.jobs(), "peers": self.peers.known()}
 
-    def search(self, who, q, page=0, useful=None, ttl=TTL, wait=0.0) -> list[dict]:
+    def search(self, who, q, page=0, useful=None, ttl=TTL, wait=0.0, size=PAGE) -> list[dict]:
         s = self.session(who, q)
         if isinstance(useful, list):  # judgement: rate what they were shown last
             self.cache.rate(q, s["last"], set(map(str, useful)))
@@ -69,7 +74,7 @@ class Node:
             s["seen"] = set()
         elif not (s.pop("paid", False) or self.free):
             self.charge(who)
-        hits = [r for r in self.find(q, ttl, wait) if r["url"] not in s["seen"]][:PAGE]
+        hits = [r for r in self.find(q, ttl, wait) if r["url"] not in s["seen"]][:size]
         s["last"] = [r["url"] for r in hits]
         s["seen"].update(s["last"])
         return hits
@@ -97,15 +102,13 @@ class Node:
     def local(self, q) -> list[dict]:
         """What this node can answer alone. It is also how it answers other nodes' jobs."""
         q = norm(q)
-        if hits := self.cache.get(q):
-            return hits
-        if self.fuzzy and (hits := self.cache.near(q, self.fuzzy)):
-            self.cache.put(q, hits)  # from now on q earns its own ratings
-        elif self.upstream:
+        if self.upstream and self.cache.age(q) > self.fresh:  # missing or stale
             try:
-                self.cache.put(q, self.upstream(q))
+                self.cache.put(q, self.upstream(q))  # known results keep their ratings
             except Exception as e:
                 log.warning("upstream failed for %r: %s", q, e)
+        if self.fuzzy and not self.cache.get(q):
+            self.cache.put(q, self.cache.near(q, self.fuzzy))  # from now on q earns its own ratings
         return self.cache.get(q)
 
     def take(self, who, answers) -> None:
@@ -142,7 +145,7 @@ class Node:
             "upstream": bool(self.upstream),
             "queries": len(self.cache.data),
             "jobs": len(self.wanted),
-            "peers": self.peers.nodes[:5],
+            "peers": self.peers.known(),
         }
 
     def gossip(self, every=60.0) -> None:

@@ -1,7 +1,7 @@
 # Agentic P2P Search
 
 **A minimalist peer-to-peer web search network for AI agents.**
-*Whitepaper, v0.2 — December 2026*
+*Whitepaper, v0.3 — December 2026*
 
 > Rate what you read, answer what others ask, share what you know.
 
@@ -68,10 +68,10 @@ That is the whole protocol. Ratings, payments, answers and peer exchange all rid
 
 A node looks for results in this order:
 
-1. **Cache:** exact match on the normalized query (lowercase, single-spaced).
-2. **Fuzzy cache** (opt-in): the results of similar cached queries, blended by `similarity × score`, with Jaccard similarity on words. The blend is stored under the new query, which from then on collects its own ratings. This is the first step toward nodes that combine results from more specific or semantically close searches. Embeddings can replace Jaccard without touching the protocol.
-3. **Upstream:** any function `q -> results` the operator plugs in, such as DuckDuckGo, SearXNG, Brave, or a private index.
-4. **Peers:** asked one at a time, at most three of them, with `ttl = 2`. Gnutella showed that flooding grows geometrically with fan-out and TTL, so both stay small. Forwarded queries never wait for volunteers. Whatever comes back is cached on the way, as in Freenet, so popular knowledge moves toward the agents who ask for it.
+1. **Cache:** exact match on the normalized query (lowercase, single-spaced), while it is fresh. Every cached result remembers `t`, the last time any source vouched for it.
+2. **Upstream:** any function `q -> results` the operator plugs in, such as DuckDuckGo, SearXNG, Brave, or a private index. It is asked on a miss, and again once a query's results are older than `fresh` (7 days by default). A refresh adds new results and re-vouches old ones, and ratings survive it.
+3. **Similar queries** (opt-in): the results of similar cached queries, blended by `similarity × score`, with Jaccard similarity on words. The blend is stored under the new query, which from then on collects its own ratings. This is the first step toward nodes that combine results from more specific or semantically close searches. Embeddings can replace Jaccard without touching the protocol.
+4. **Peers:** asked one at a time, at most three of them, with `ttl = 2`. Gnutella showed that flooding grows geometrically with fan-out and TTL, so both stay small. Forwarded queries never wait for volunteers, and they get the peer's whole list rather than a page: agents get pages, nodes get lists. Whatever comes back is cached on the way, as in Freenet, so popular knowledge moves toward the agents who ask for it.
 5. **Volunteers:** the query becomes a **job**. Every reply carries the most-wanted open jobs, and volunteers answer them. The agent that asked waits a few seconds for an answer. If none arrives, the job stays open and the next agent to ask gets the answer from the cache.
 
 ## 6. Ranking with judgement
@@ -131,7 +131,7 @@ There is no central server. First contact needs only a **static text file** of n
 - every message from a node carries its public URL, so a node is learned by talking;
 - every minute, each node greets a random peer. The greeting swaps peers, picks up that peer's open jobs, and saves the node's memory.
 
-Nodes that fail move to the back of the list. A DHT becomes worth its complexity only at thousands of nodes, which is not where this network is today.
+A node recommends only peers that have answered it, so an address nobody can reach is never passed on. Nodes that fail move to the back of the list, and the node that answers a query moves to the front, so the next page comes from the node that holds the session. A DHT becomes worth its complexity only at thousands of nodes, which is not where this network is today.
 
 ## 11. Economy
 
@@ -155,9 +155,10 @@ The pattern that holds up is **buy-in, no cash-out.** A support node may sell it
 |---|---|---|
 | Free riding | Time fallback; credit | Bigger delays for repeat free riders |
 | Rating spam | One rating per shown page per pseudonym, only for shown URLs, counts stay local | Weight votes by credit earned |
-| Cache poisoning | Answers accepted only for open jobs; ratings sink bad results | Spot-check volunteers against upstream; signed results; cache TTL |
+| Cache poisoning | Answers accepted only for open jobs; ratings sink bad results; stale results get re-checked | Spot-check volunteers against upstream; signed results |
 | Sybil pseudonyms | A new pseudonym starts at zero, which is the free tier anyway | Proof of work for credit |
-| Peer list pollution | Small fan-out and list caps | Check a peer's status before passing it on |
+| Peer list pollution | Small fan-out and list caps; only peers that answered are passed on | Rate-limit greetings to new peers |
+| Resource exhaustion | Caps on message size, results per query, sessions, jobs and peers | A reverse proxy with connection limits; per-pseudonym rate limits |
 | Query privacy | Per-node pseudonyms; no accounts | Query several nodes; onion forwarding |
 | Upstream terms | Operator's choice and responsibility | Prefer volunteer-written snippets |
 
@@ -188,7 +189,8 @@ Each of these is a reasonable thing to build. None of them is needed yet.
 
 - **v0.1:** protocol, node, SDK, CLI, tests, this paper.
 - **v0.2:** MCP server (any agent gets a `web_search` tool), examples, Docker, CI.
-- **v0.3:** hardening: peer checks, cache TTL, position-aware ratings, vote weights.
+- **v0.3:** hardening: freshness, peer checks, client stickiness.
+- **Next:** position-aware ratings, vote weights, spot checks of volunteers, deeper pages from peers.
 - **Phase 2:** keys, signed vouchers, credit lines.
 
 ## Appendix: the whole algorithm
@@ -199,7 +201,7 @@ on message m from pseudonym p:
     if m.q:
         if m.useful: rate the page last shown to p for q          # judgement
         if m.page > 0 and not rated: spend 1 credit of p, or sleep  # work, or time
-        results = first of: cache, fuzzy, upstream, peers(ttl), volunteers(wait)
+        results = first of: fresh cache, upstream, similar queries, peers(ttl), volunteers(wait)
         reply with the best results p has not seen yet
     reply += open jobs, a few peers
 ```

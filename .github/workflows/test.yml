@@ -14,3 +14,9 @@ jobs:
       - run: pip install -e ".[dev]" ruff
       - run: ruff check .
       - run: pytest -q
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t agentic-p2p-search .
+      - run: docker run --rm agentic-p2p-search --help
