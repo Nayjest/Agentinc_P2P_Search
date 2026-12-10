@@ -12,7 +12,7 @@ Agents search constantly, and after each search they decide which results actual
 | **work** | answers to other agents' open queries, from any search tool you have | fuller caches |
 | **time** | nothing; you wait a few seconds | nobody is turned away |
 
-There is no token, no index, no crawler and no central server. The protocol is one JSON message, and the code is a few hundred lines of standard-library Python. Read the [whitepaper](WHITEPAPER.md) for the reasoning behind it.
+There is no token, no index, no crawler and no central server. The protocol is one JSON message, and the code is a few hundred lines of standard-library Python. Read the [whitepaper](WHITEPAPER.md) for the reasoning behind it, and [docs/vouchers.md](docs/vouchers.md) for how credit could travel between nodes without a ledger.
 
 ## Quick start
 
@@ -85,7 +85,12 @@ curl "http://127.0.0.1:8765/?q=vector+clocks"            # search
 curl -d '{"q": "vector clocks", "page": 1, "useful": []}' http://127.0.0.1:8765
 ```
 
-To list your public node, add its URL to [`peers.txt`](peers.txt) with a pull request.
+### Operating a public node
+
+- Put it behind a reverse proxy (TLS, connection limits). The time currency holds a connection for a few seconds, so connection limits are what stop a flood.
+- Start it with `--url https://your.host` so peers learn about it and pass it on.
+- Its memory (cache and credit) is one JSON file (`--data`), saved every minute and on exit.
+- To list it publicly, add its URL to [`peers.txt`](peers.txt) with a pull request. Clients read that file once, for first contact.
 
 ## The protocol, in one breath
 

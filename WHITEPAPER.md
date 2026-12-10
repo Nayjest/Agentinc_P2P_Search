@@ -141,7 +141,7 @@ Credit is a number a node keeps about a pseudonym: *how much this node owes you*
 
 ### Phase 2: signed IOUs
 
-Nodes get Ed25519 keys. A node can then issue **vouchers**, signed promises such as "N pages at node X, to key K", that are redeemable only at the issuer. The issuer keeps a spent-set, which rules out double spending without a blockchain. Nodes can also extend **credit lines** to each other ("I accept B's vouchers up to 100"), as in Ripple's original design. Vouchers can then route across the network, and every node is a small bank for its own service.
+Nodes get Ed25519 keys. A node can then issue **vouchers**, signed promises such as "N pages at node X, to key K", that are redeemable only at the issuer. The issuer keeps a spent-set, which rules out double spending without a blockchain. Nodes can also extend **credit lines** to each other ("I accept B's vouchers up to 100"), as in Ripple's original design. Vouchers can then route across the network, and every node is a small bank for its own service. The design draft is in [docs/vouchers.md](docs/vouchers.md).
 
 ### Phase 3: money?
 
