@@ -21,7 +21,7 @@ LOCAL = "http://127.0.0.1:8765"
 
 
 class Client:
-    def __init__(self, nodes=None, backward=None, me=None, secret=None, timeout=20.0):
+    def __init__(self, nodes=None, backward=None, me=None, secret=None, timeout=30.0):
         self.nodes = list(known_nodes() if nodes is None else nodes)  # best first
         self.backward = backward  # q -> results; how we answer jobs
         self.me = me  # our public URL, if we are a node ourselves

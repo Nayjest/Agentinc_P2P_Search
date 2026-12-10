@@ -14,5 +14,5 @@ from .client import Client
 from .engines import ENGINES
 from .node import Node
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = ["Cache", "Client", "Node", "ENGINES"]

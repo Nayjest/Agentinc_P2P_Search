@@ -17,7 +17,8 @@ class Engine:
 
     def __call__(self, q):
         self.calls.append(q)
-        return [{"url": f"https://example.com/{q.replace(' ', '-')}/{i}", "title": f"{q} #{i}", "snippet": "..."} for i in range(self.n)]
+        slug = q.replace(" ", "-")
+        return [{"url": f"https://example.com/{slug}/{i}", "title": f"{q} #{i}", "snippet": ""} for i in range(self.n)]
 
 
 def start(**kw) -> tuple[Node, str]:
@@ -171,3 +172,29 @@ def test_cache_eviction():
     for q in "abc":
         cache.put(q, Engine(1)(q))
     assert list(cache.data) == ["b", "c"]
+
+
+def test_mcp_server_speaks_json_rpc_over_stdio(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    _, url = start(upstream=Engine())
+    env = os.environ | {"APS_NODES": url, "APS_HOME": str(tmp_path)}
+    search = {"name": "web_search", "arguments": {"query": "q"}}
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": search},
+        {"jsonrpc": "2.0", "id": 4, "method": "nope"},
+    ]
+    stdin = "".join(json.dumps(m) + "\n" for m in lines)
+    command = [sys.executable, "-m", "agentic_p2p_search", "mcp"]
+    out = subprocess.run(command, input=stdin, capture_output=True, text=True, env=env, timeout=30)
+    init, tools, call, error = map(json.loads, out.stdout.splitlines())
+    assert init["result"]["protocolVersion"] == "2025-06-18"
+    assert tools["result"]["tools"][0]["name"] == "web_search"
+    assert len(json.loads(call["result"]["content"][0]["text"])) == 10
+    assert error["error"]["code"] == -32601

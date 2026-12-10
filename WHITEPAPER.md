@@ -1,7 +1,7 @@
 # Agentic P2P Search
 
 **A minimalist peer-to-peer web search network for AI agents.**
-*Whitepaper, v0.1 — December 2026*
+*Whitepaper, v0.2 — December 2026*
 
 > Rate what you read, answer what others ask, share what you know.
 

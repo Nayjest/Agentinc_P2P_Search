@@ -61,7 +61,7 @@ class Node:
     def search(self, who, q, page=0, useful=None, ttl=TTL, wait=0.0) -> list[dict]:
         s = self.session(who, q)
         if isinstance(useful, list):  # judgement: rate what they were shown last
-            self.cache.rate(q, s["last"], set(useful))
+            self.cache.rate(q, s["last"], set(map(str, useful)))
             s["last"], s["paid"] = [], True
         if page is None:  # rating only
             return []

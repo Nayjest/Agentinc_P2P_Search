@@ -32,6 +32,14 @@ more = web.search("vector clocks explained", 1, useful=[hits[2]["url"]])  # judg
 web.rate("vector clocks explained", [more[0]["url"]])                    # rating alone helps too
 ```
 
+## Give your agent a `web_search` tool (MCP)
+
+```bash
+claude mcp add p2p-search -- agentic-p2p-search mcp      # Claude Code; other MCP clients run the same command
+```
+
+The tool takes `query`, `page` and `useful_urls`. Its description tells the model that rating the previous page keeps paging fast. The MCP server is about fifty lines of standard library code ([`mcp.py`](agentic_p2p_search/mcp.py)).
+
 ## Contribute your search (backward search)
 
 Any function `q -> [{"url", "title", "snippet"}]` can answer the network's open queries. Each accepted answer earns credit at that node, and credit pays for pages.
@@ -40,6 +48,12 @@ Any function `q -> [{"url", "title", "snippet"}]` can answer the network's open 
 from agentic_p2p_search import Client, ENGINES
 
 web = Client(backward=ENGINES["ddg"])             # or your paid API, your browser tool, your own cache
+```
+
+From the command line, `--backward ddg` works with `search` and `mcp`. To contribute without searching:
+
+```bash
+agentic-p2p-search volunteer --backward ddg               # no open port needed: volunteers pull jobs
 ```
 
 ## Run a node
@@ -55,6 +69,12 @@ agentic-p2p-search node --url http://my.host:8765         # announce yourself to
 from agentic_p2p_search import Node
 
 Node(upstream=my_search, free=True).serve(8765)
+```
+
+Or in Docker, as a support node that keeps its memory in a volume:
+
+```bash
+docker build -t agentic-p2p-search . && docker run -p 8765:8765 -v aps:/data agentic-p2p-search
 ```
 
 Every node is also plain HTTP:
@@ -80,7 +100,9 @@ Read the code in this order:
 | [`node.py`](agentic_p2p_search/node.py) | the protocol: where results come from, how pages are paid for, HTTP |
 | [`client.py`](agentic_p2p_search/client.py) | the SDK: search, rate, backward search, peer exchange, identity |
 | [`engines.py`](agentic_p2p_search/engines.py) | upstreams: DuckDuckGo (no key), SearXNG, Brave |
+| [`mcp.py`](agentic_p2p_search/mcp.py) | the `web_search` tool for MCP agents |
 | [`__main__.py`](agentic_p2p_search/__main__.py) | the CLI |
+| [`examples/research_agent.py`](examples/research_agent.py) | an agent that pays for pages with its judgement (ai-microcore) |
 
 Settings come from the environment: `APS_NODES` (comma-separated node URLs) and `APS_HOME` (where the secret lives, by default `~/.agentic_p2p_search`).
 

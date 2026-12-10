@@ -26,3 +26,7 @@ path = "agentic_p2p_search/__init__.py"
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["SIM105"]
