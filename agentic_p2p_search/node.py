@@ -1,0 +1,215 @@
+"""A node answers searches and remembers what agents found useful.
+
+Where results come from, in order:
+    1. the cache      what this node already knows
+    2. the upstream   any search function its operator plugs in (optional)
+    3. the peers      other nodes, at most two hops away
+    4. volunteers     the query becomes a job; agents with backward search answer it
+
+How a next page is paid for (the first page is always free):
+    judgement   say which results of the previous page were useful: it ranks results for everyone
+    work        spend credit earned by answering jobs: it fills caches for everyone
+    time        or simply wait a little: nobody is turned away
+"""
+
+import json
+import logging
+import os
+import random
+import threading
+import time
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .cache import Cache, clean, norm
+from .client import Client
+
+PAGE = 10  # results per page
+TTL = 2  # hops a query may travel
+log = logging.getLogger("agentic_p2p_search")
+
+
+class Node:
+    def __init__(self, upstream=None, peers=None, url=None, free=False, fuzzy=0.0, slow=3.0, wait=5.0, path=None):
+        self.upstream = upstream  # q -> results, e.g. engines.ddg
+        self.free = free  # a support node never charges
+        self.fuzzy = fuzzy  # serve similar cached queries, if > 0 (Jaccard similarity threshold)
+        self.slow = slow  # seconds an unpaid page waits
+        self.wait = wait  # seconds a miss may wait for volunteers
+        self.path = path  # JSON file for the node's memory
+        state = load(path)
+        self.cache = Cache(state.get("cache"))
+        self.credit = state.get("credit", {})  # who -> credit earned here
+        self.sessions = OrderedDict()  # (who, q) -> what we showed them
+        self.wanted = {}  # q -> how many asked; offered to volunteers as jobs
+        self.lock = threading.Condition()
+        self.peers = Client(peers, backward=self.local, me=url, timeout=5)  # to peers, we are a client
+
+    def handle(self, msg: dict) -> dict:
+        """The whole protocol: one message in, one message out."""
+        who = str(msg.get("id", ""))[:64]
+        self.peers.learn([msg.get("peer")])
+        self.take(who, msg.get("answers"))
+        results = []
+        if q := norm(msg.get("q", "")):
+            forwarded = "ttl" in msg  # peers don't wait for volunteers; the asking node does
+            ttl = min(int(msg.get("ttl", TTL)), TTL)
+            results = self.search(who, q, msg.get("page", 0), msg.get("useful"), ttl, 0 if forwarded else self.wait)
+        return {"results": results, "jobs": self.jobs(), "peers": self.peers.nodes[:5]}
+
+    def search(self, who, q, page=0, useful=None, ttl=TTL, wait=0.0) -> list[dict]:
+        s = self.session(who, q)
+        if isinstance(useful, list):  # judgement: rate what they were shown last
+            self.cache.rate(q, s["last"], set(useful))
+            s["last"], s["paid"] = [], True
+        if page is None:  # rating only
+            return []
+        if page == 0:
+            s["seen"] = set()
+        elif not (s.pop("paid", False) or self.free):
+            self.charge(who)
+        hits = [r for r in self.find(q, ttl, wait) if r["url"] not in s["seen"]][:PAGE]
+        s["last"] = [r["url"] for r in hits]
+        s["seen"].update(s["last"])
+        return hits
+
+    def charge(self, who) -> None:
+        """No judgement given: pay with work if you have credit, else with time."""
+        with self.lock:
+            if self.credit.get(who, 0) >= 1:
+                self.credit[who] -= 1
+                return
+        time.sleep(self.slow)
+
+    def find(self, q, ttl, wait) -> list[dict]:
+        if hits := self.local(q):
+            return hits
+        if ttl > 0 and (reply := self.peers.ask({"q": q, "ttl": ttl - 1})) and reply.get("results"):
+            self.cache.put(q, reply["results"])  # caching on the way back is how knowledge spreads
+            return self.cache.get(q)
+        with self.lock:  # nobody knows yet: it becomes a job for volunteers
+            self.wanted[q] = self.wanted.get(q, 0) + 1
+            trim(self.wanted, 1000)
+            self.lock.wait_for(lambda: q not in self.wanted, timeout=wait)
+        return self.cache.get(q)
+
+    def local(self, q) -> list[dict]:
+        """What this node can answer alone. It is also how it answers other nodes' jobs."""
+        q = norm(q)
+        if hits := self.cache.get(q):
+            return hits
+        if self.fuzzy and (hits := self.cache.near(q, self.fuzzy)):
+            self.cache.put(q, hits)  # from now on q earns its own ratings
+        elif self.upstream:
+            try:
+                self.cache.put(q, self.upstream(q))
+            except Exception as e:
+                log.warning("upstream failed for %r: %s", q, e)
+        return self.cache.get(q)
+
+    def take(self, who, answers) -> None:
+        """Volunteers' answers to open jobs: cached, and paid for in credit. Only what was asked counts."""
+        if not isinstance(answers, dict):
+            return
+        for q, results in list(answers.items())[:10]:
+            q = norm(q)
+            with self.lock:
+                if q in self.wanted and clean(results):
+                    self.cache.put(q, results)
+                    self.credit[who] = self.credit.get(who, 0) + 1
+                    del self.wanted[q]
+                    self.lock.notify_all()
+
+    def jobs(self) -> list[str]:
+        with self.lock:
+            return sorted(self.wanted, key=self.wanted.get, reverse=True)[:3]
+
+    def session(self, who, q) -> dict:
+        with self.lock:
+            s = self.sessions.pop((who, q), None) or {"seen": set(), "last": []}
+            self.sessions[(who, q)] = s
+            trim(self.sessions, 10_000)
+            return s
+
+    def status(self) -> dict:
+        from . import __version__
+
+        return {
+            "node": "agentic-p2p-search",
+            "version": __version__,
+            "free": self.free,
+            "upstream": bool(self.upstream),
+            "queries": len(self.cache.data),
+            "jobs": len(self.wanted),
+            "peers": self.peers.nodes[:5],
+        }
+
+    def gossip(self, every=60.0) -> None:
+        """Heartbeat: greet a random peer (it learns us, we learn its peers, we answer its jobs); save."""
+        while True:
+            time.sleep(every)
+            if self.peers.nodes:
+                self.peers.post(random.choice(self.peers.nodes), {})
+            self.save()
+
+    def save(self) -> None:
+        if self.path:
+            with self.lock, self.cache.lock:
+                blob = json.dumps({"cache": self.cache.data, "credit": self.credit})
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(blob)
+            os.replace(self.path + ".tmp", self.path)
+
+    def serve(self, port=8765, host="0.0.0.0", block=True) -> str:
+        """Run the HTTP endpoint. POST / with a JSON message; GET / for status; GET /?q=... to search."""
+        node = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                try:
+                    size = min(int(self.headers.get("Content-Length", 0)), 1 << 20)
+                    self.reply(200, node.handle(json.loads(self.rfile.read(size))))
+                except (ValueError, TypeError, AttributeError) as e:
+                    self.reply(400, {"error": str(e)})
+
+            def do_GET(self):
+                q = parse_qs(urlparse(self.path).query).get("q")
+                self.reply(200, node.handle({"q": q[0]}) if q else node.status())
+
+            def reply(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer((host, port), Handler)
+        threading.Thread(target=self.gossip, daemon=True).start()
+        url = f"http://{host.replace('0.0.0.0', '127.0.0.1')}:{server.server_port}"
+        if not block:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            return url
+        log.info("node listening on %s", url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            self.save()
+        return url
+
+
+def trim(d: dict, size: int) -> None:
+    """Forget the oldest entries."""
+    while len(d) > size:
+        del d[next(iter(d))]
+
+
+def load(path) -> dict:
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return {}

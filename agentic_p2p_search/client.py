@@ -1,0 +1,114 @@
+"""The SDK: search the network, say what helped, and (optionally) answer what others ask.
+
+    web = Client()                                   # nodes from $APS_NODES or the public list
+    hits = web.search("rust async runtime")          # page 0 is free
+    more = web.search("rust async runtime", 1, useful=[hits[2]["url"]])  # judgement pays for page 1
+
+    Client(backward=ddg)  # backward search: answer the network's open queries with any engine
+                          # you like; it earns credit, and credit also pays for pages.
+"""
+
+import hashlib
+import json
+import os
+import secrets
+import threading
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+BOOTSTRAP = "https://raw.githubusercontent.com/Nayjest/Agentinc_P2P_Search/main/peers.txt"
+LOCAL = "http://127.0.0.1:8765"
+
+
+class Client:
+    def __init__(self, nodes=None, backward=None, me=None, secret=None, timeout=20.0):
+        self.nodes = list(known_nodes() if nodes is None else nodes)  # best first
+        self.backward = backward  # q -> results; how we answer jobs
+        self.me = me  # our public URL, if we are a node ourselves
+        self.secret = secret or identity()
+        self.timeout = timeout
+        self.lock = threading.Lock()
+
+    def search(self, q: str, page: int = 0, useful=None) -> list[dict]:
+        """Results for q. For page > 0, pass `useful`: URLs of the previous page that helped ([] if none)."""
+        msg = {"q": q, "page": page} | ({"useful": list(useful)} if useful is not None else {})
+        if (reply := self.ask(msg)) is None:
+            raise ConnectionError("no node answered: run one, or set APS_NODES")
+        return reply["results"]
+
+    def rate(self, q: str, useful) -> None:
+        """Rate the last page without asking for more. Costs nothing, helps everyone."""
+        self.ask({"q": q, "page": None, "useful": list(useful)})
+
+    def ask(self, msg: dict) -> dict | None:
+        """Send msg to the best known node; try the next one on failure or an empty first page."""
+        reply = None
+        for node in self.nodes[:3]:
+            if (answer := self.post(node, msg)) is not None:
+                reply = answer
+                if answer.get("results") or msg.get("page", 0) != 0:
+                    break
+        return reply
+
+    def post(self, node: str, msg: dict) -> dict | None:
+        body = {**msg, "id": self.id(node)} | ({"peer": self.me} if self.me else {})
+        try:
+            request = Request(node, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            with urlopen(request, timeout=self.timeout) as response:
+                reply = json.load(response)
+        except (OSError, ValueError):
+            with self.lock:  # unlucky nodes go last
+                if node in self.nodes:
+                    self.nodes.remove(node)
+                    self.nodes.append(node)
+            return None
+        self.learn(reply.get("peers", []))
+        if self.backward and reply.get("jobs"):
+            threading.Thread(target=self.work, args=(node, reply["jobs"]), daemon=True).start()
+        return reply
+
+    def work(self, node: str, jobs: list) -> None:
+        """Backward search: answer open queries with our own engine. The node pays in credit."""
+        answers = {}
+        for q in jobs[:3]:
+            try:
+                if results := self.backward(q):
+                    answers[q] = results
+            except Exception:  # a volunteer's engine failing is nobody's emergency
+                pass
+        if answers:
+            self.post(node, {"answers": answers})
+
+    def learn(self, peers) -> None:
+        """Peer exchange: remember the nodes we hear about. Newcomers start at the back."""
+        with self.lock:
+            for peer in peers:
+                if isinstance(peer, str) and peer.startswith("http") and peer != self.me and peer not in self.nodes:
+                    if len(self.nodes) >= 100:
+                        self.nodes.pop()
+                    self.nodes.append(peer)
+
+    def id(self, node: str) -> str:
+        """We show each node a different id, so no node can spend our credit at another."""
+        return hashlib.sha256(f"{self.secret} {node}".encode()).hexdigest()[:32]
+
+
+def known_nodes() -> list[str]:
+    """$APS_NODES (comma-separated), else the public list, else a local node."""
+    if env := os.environ.get("APS_NODES"):
+        return env.split(",")
+    try:
+        with urlopen(BOOTSTRAP, timeout=5) as response:
+            lines = response.read().decode().splitlines()
+        return [s for line in lines if (s := line.split("#")[0].strip())] or [LOCAL]
+    except (OSError, ValueError):
+        return [LOCAL]
+
+
+def identity() -> str:
+    """A long-lived random secret. Credit earned at nodes follows it."""
+    path = Path(os.environ.get("APS_HOME", Path.home() / ".agentic_p2p_search")) / "secret"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_hex(16))
+    return path.read_text().strip()

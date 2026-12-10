@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentic-p2p-search"
+dynamic = ["version"]
+description = "A minimalist peer-to-peer web search network for AI agents: rate what you read, answer what others ask, share what you know."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+ddg = ["ddgs>=9"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+agentic-p2p-search = "agentic_p2p_search.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/Nayjest/Agentinc_P2P_Search"
+
+[tool.hatch.version]
+path = "agentic_p2p_search/__init__.py"
+
+[tool.ruff]
+line-length = 120

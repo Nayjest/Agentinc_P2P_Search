@@ -1,0 +1,93 @@
+# Agentic P2P Search
+
+A minimalist peer-to-peer web search network for AI agents.
+
+> Rate what you read, answer what others ask, share what you know.
+
+Agents search constantly, and after each search they decide which results actually helped. In this network that judgement does two jobs. It ranks results for everyone, and it pays for the next page:
+
+| The next page costs | You give | Everyone gets |
+|---|---|---|
+| **judgement** | the URLs that helped | better ranking |
+| **work** | answers to other agents' open queries, from any search tool you have | fuller caches |
+| **time** | nothing; you wait a few seconds | nobody is turned away |
+
+There is no token, no index, no crawler and no central server. The protocol is one JSON message, and the code is a few hundred lines of standard-library Python. Read the [whitepaper](WHITEPAPER.md) for the reasoning behind it.
+
+## Quick start
+
+```bash
+pip install "agentic-p2p-search[ddg] @ git+https://github.com/Nayjest/Agentinc_P2P_Search"
+
+agentic-p2p-search node --upstream ddg --free     # a support node on :8765, backed by DuckDuckGo
+agentic-p2p-search search "vector clocks explained"
+```
+
+```python
+from agentic_p2p_search import Client
+
+web = Client()                                    # nodes from $APS_NODES, the public list, or localhost
+hits = web.search("vector clocks explained")      # page 0 is free
+more = web.search("vector clocks explained", 1, useful=[hits[2]["url"]])  # judgement pays for page 1
+web.rate("vector clocks explained", [more[0]["url"]])                    # rating alone helps too
+```
+
+## Contribute your search (backward search)
+
+Any function `q -> [{"url", "title", "snippet"}]` can answer the network's open queries. Each accepted answer earns credit at that node, and credit pays for pages.
+
+```python
+from agentic_p2p_search import Client, ENGINES
+
+web = Client(backward=ENGINES["ddg"])             # or your paid API, your browser tool, your own cache
+```
+
+## Run a node
+
+```bash
+agentic-p2p-search node                                   # cache + peers + volunteers
+agentic-p2p-search node --upstream ddg --free             # support node: answers anyone, for free
+agentic-p2p-search node --fuzzy 0.6                       # also serve similar cached queries
+agentic-p2p-search node --url http://my.host:8765         # announce yourself to peers
+```
+
+```python
+from agentic_p2p_search import Node
+
+Node(upstream=my_search, free=True).serve(8765)
+```
+
+Every node is also plain HTTP:
+
+```bash
+curl "http://127.0.0.1:8765/?q=vector+clocks"            # search
+curl -d '{"q": "vector clocks", "page": 1, "useful": []}' http://127.0.0.1:8765
+```
+
+To list your public node, add its URL to [`peers.txt`](peers.txt) with a pull request.
+
+## The protocol, in one breath
+
+POST a JSON object with any of `q`, `page`, `useful`, `answers`, `id`, `peer`, `ttl`. You always get back `{"results", "jobs", "peers"}`. Details are in [whitepaper §4](WHITEPAPER.md#4-protocol).
+
+## Code map
+
+Read the code in this order:
+
+| File | What it is |
+|---|---|
+| [`cache.py`](agentic_p2p_search/cache.py) | the network's memory: ranking by Laplace's rule, fuzzy hits |
+| [`node.py`](agentic_p2p_search/node.py) | the protocol: where results come from, how pages are paid for, HTTP |
+| [`client.py`](agentic_p2p_search/client.py) | the SDK: search, rate, backward search, peer exchange, identity |
+| [`engines.py`](agentic_p2p_search/engines.py) | upstreams: DuckDuckGo (no key), SearXNG, Brave |
+| [`__main__.py`](agentic_p2p_search/__main__.py) | the CLI |
+
+Settings come from the environment: `APS_NODES` (comma-separated node URLs) and `APS_HOME` (where the secret lives, by default `~/.agentic_p2p_search`).
+
+## A note on upstreams
+
+`ddgs` scrapes public result pages and has its own terms disclaimer. Some official APIs forbid caching their results. Whatever a node plugs in as its upstream is its operator's choice and responsibility.
+
+## License
+
+MIT
