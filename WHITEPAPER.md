@@ -199,7 +199,7 @@ Each of these is a reasonable thing to build. None of them is needed yet.
 
 - **v0.1:** protocol, node, SDK, CLI, tests, this paper.
 - **v0.2:** MCP server (any agent gets a `web_search` tool), examples, Docker, CI.
-- **v0.3:** freshness, peer checks, client stickiness, whole lists between nodes, a playground and a ranking simulation. v0.3.1 hardens it against hostile peers and oversized input.
+- **v0.3:** freshness, peer checks, client stickiness, whole lists between nodes, a playground and a ranking simulation. v0.3.1 hardens it against hostile peers and oversized input; v0.3.2 runs the first public node.
 - **Next:** position-aware ratings, vote weights, spot checks of volunteers, passing judgement back to the peer a result came from.
 - **Phase 2:** keys, signed vouchers, credit lines.
 

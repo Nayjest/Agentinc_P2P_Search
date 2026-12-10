@@ -332,10 +332,10 @@ def test_a_node_is_never_its_own_peer():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    me = f"http://127.0.0.1:{port}"
-    node = Node(peers=[me])
+    me, public = f"http://127.0.0.1:{port}", "https://search.example.org"
+    node = Node(peers=[me, public, "http://other:8765"], url=public)  # a bootstrap list that names us
     node.serve(port, host="127.0.0.1", block=False)
-    assert node.peers.nodes == []
+    assert node.peers.nodes == ["http://other:8765"]
 
 
 def test_recently_used_queries_survive_eviction():
