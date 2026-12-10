@@ -249,3 +249,14 @@ def test_rejected_answers_do_not_loop():
     client(url, backward=bad_engine).post(url, {})
     time.sleep(0.3)
     assert calls == ["q"] and node.jobs() == ["q"]
+
+
+def test_examples_run(capsys):
+    import runpy
+    from pathlib import Path
+
+    examples = Path(__file__).parent.parent / "examples"
+    runpy.run_path(str(examples / "playground.py"), run_name="__main__")
+    assert "credit left: 0" in capsys.readouterr().out
+    simulate = runpy.run_path(str(examples / "simulate.py"))["simulate"]
+    assert simulate(0.8, 0.05, checkpoints=(0, 10))[10] > 4
