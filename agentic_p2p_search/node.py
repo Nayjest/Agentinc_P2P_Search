@@ -211,7 +211,8 @@ class Node:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             return url
         log.info("node listening on %s", url)
-        signal.signal(signal.SIGTERM, signal.default_int_handler)  # `docker stop` saves like Ctrl+C
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, signal.default_int_handler)  # `docker stop` saves like Ctrl+C
         try:
             server.serve_forever()
         except KeyboardInterrupt:
