@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "A minimalist peer-to-peer web search network for AI agents: rate what you read, answer what others ask, share what you know."
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "Vitalii Stepanenko" }]
 requires-python = ">=3.10"
 dependencies = []
 
