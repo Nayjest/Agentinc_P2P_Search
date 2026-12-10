@@ -103,6 +103,8 @@ Read the code in this order:
 | [`engines.py`](agentic_p2p_search/engines.py) | upstreams: DuckDuckGo (no key), SearXNG, Brave |
 | [`mcp.py`](agentic_p2p_search/mcp.py) | the `web_search` tool for MCP agents |
 | [`__main__.py`](agentic_p2p_search/__main__.py) | the CLI |
+| [`examples/playground.py`](examples/playground.py) | a whole network in one process, offline, narrated step by step |
+| [`examples/simulate.py`](examples/simulate.py) | does judgement rank? noisy agents against an engine whose order carries no signal |
 | [`examples/research_agent.py`](examples/research_agent.py) | an agent that pays for pages with its judgement (ai-microcore) |
 
 Settings come from the environment: `APS_NODES` (comma-separated node URLs) and `APS_HOME` (where the secret lives, by default `~/.agentic_p2p_search`).

@@ -87,6 +87,15 @@ score = (likes + 1) / (views + 2)
 - **A rating counts once.** It can only cover what this node actually showed this pseudonym on its last page.
 - **Counts never cross the wire; order does.** A node ranks with its own counts only. Results from a peer arrive in the peer's ranked order, and ties keep that arrival order. A peer can pass on its opinion, but it cannot inject votes.
 
+**Does it work?** [`examples/simulate.py`](examples/simulate.py) uses an engine whose order carries no signal: 30 results per query, 5 of them useful, placed at random. Agents read page 0, half of them also read page 1, and they mark what helped, with noise. Careful agents notice 80% of the useful results and wrongly mark 5% of the others. Sloppy agents notice 60% and wrongly mark 20%. The table shows how many of the 5 useful results the node puts in its top 5 after N agents have asked the query:
+
+| Agents so far | 0 | 1 | 2 | 5 | 10 | 20 |
+|---|---|---|---|---|---|---|
+| Careful agents | 0.8 | 2.3 | 3.5 | 4.6 | 5.0 | 5.0 |
+| Sloppy agents | 0.8 | 1.5 | 2.0 | 3.0 | 3.6 | 4.5 |
+
+A handful of agents turns a useless order into a good one. Noise slows the learning down, but does not stop it.
+
 *Known limitation:* agents, like people, may favour the top of a page. Position-aware counting is on the roadmap.
 
 ## 7. Paying for pages
