@@ -122,4 +122,4 @@ Settings come from the environment: `APS_NODES` (comma-separated node URLs) and 
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 Vitalii Stepanenko. Keep the copyright notice in copies and substantial portions, including the whitepaper.
