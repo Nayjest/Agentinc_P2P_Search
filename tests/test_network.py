@@ -345,3 +345,20 @@ def test_recently_used_queries_survive_eviction():
     cache.get("a")
     cache.put("c", Engine(1)("c"))
     assert list(cache.data) == ["a", "c"]
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="Windows has no catchable SIGTERM")
+def test_sigterm_saves_the_node(tmp_path):
+    import os
+    import signal
+    import subprocess
+    import sys
+
+    data = tmp_path / "node.json"
+    env = os.environ | {"APS_HOME": str(tmp_path)}
+    command = [sys.executable, "-m", "agentic_p2p_search", "node", "--port", "0", "--peers", "--data", str(data)]
+    node = subprocess.Popen(command, env=env, stderr=subprocess.PIPE, text=True)
+    assert "listening" in node.stderr.readline()
+    node.send_signal(signal.SIGTERM)
+    node.wait(10)
+    assert data.exists()
