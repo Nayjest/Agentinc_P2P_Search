@@ -1,3 +1,4 @@
 # Agentic P2P Search: public nodes, one URL per line.
 # Clients and nodes read this file once, for first contact; after that, peers tell each other about peers.
 # Add yours with a pull request.
+http://89.117.58.242:8765  # free support node, DuckDuckGo upstream (maintainer)

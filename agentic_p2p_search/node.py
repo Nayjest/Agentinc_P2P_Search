@@ -205,8 +205,9 @@ class Node:
         server = ThreadingHTTPServer((host, port), Handler)
         threading.Thread(target=self.gossip, daemon=True).start()
         url = f"http://{host.replace('0.0.0.0', '127.0.0.1')}:{server.server_port}"
-        if url in self.peers.nodes:  # never be your own peer
-            self.peers.nodes.remove(url)
+        for own in {url, self.peers.me}:  # never be your own peer, by local or public address
+            if own in self.peers.nodes:
+                self.peers.nodes.remove(own)
         if not block:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             return url
