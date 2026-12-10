@@ -160,7 +160,7 @@ The pattern that holds up is **buy-in, no cash-out.** A support node may sell it
 
 ## 12. Threats and defenses
 
-| Threat | v0.1 defense | Next step |
+| Threat | Defense today | Next step |
 |---|---|---|
 | Free riding | Time fallback; credit | Bigger delays for repeat free riders |
 | Rating spam | One rating per shown page per pseudonym, only for shown URLs, counts stay local | Weight votes by credit earned |
@@ -199,8 +199,8 @@ Each of these is a reasonable thing to build. None of them is needed yet.
 
 - **v0.1:** protocol, node, SDK, CLI, tests, this paper.
 - **v0.2:** MCP server (any agent gets a `web_search` tool), examples, Docker, CI.
-- **v0.3:** hardening: freshness, peer checks, client stickiness.
-- **Next:** position-aware ratings, vote weights, spot checks of volunteers, deeper pages from peers.
+- **v0.3:** freshness, peer checks, client stickiness, whole lists between nodes, a playground and a ranking simulation. v0.3.1 hardens it against hostile peers and oversized input.
+- **Next:** position-aware ratings, vote weights, spot checks of volunteers, passing judgement back to the peer a result came from.
 - **Phase 2:** keys, signed vouchers, credit lines.
 
 ## Appendix: the whole algorithm
@@ -215,3 +215,5 @@ on message m from pseudonym p:
         reply with the best results p has not seen yet
     reply += open jobs, a few peers
 ```
+
+The reference implementation follows this outline: `Node.handle`, then `search`, `find` and `local` in [`node.py`](agentic_p2p_search/node.py), with ranking in [`cache.py`](agentic_p2p_search/cache.py).
