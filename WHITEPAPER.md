@@ -71,7 +71,7 @@ A node looks for results in this order:
 1. **Cache:** exact match on the normalized query (lowercase, single-spaced), while it is fresh. Every cached result remembers `t`, the last time any source vouched for it.
 2. **Upstream:** any function `q -> results` the operator plugs in, such as DuckDuckGo, SearXNG, Brave, or a private index. It is asked on a miss, and again once a query's results are older than `fresh` (7 days by default). A refresh adds new results and re-vouches old ones, and ratings survive it.
 3. **Similar queries** (opt-in): the results of similar cached queries, blended by `similarity × score`, with Jaccard similarity on words. The blend is stored under the new query, which from then on collects its own ratings. This is the first step toward nodes that combine results from more specific or semantically close searches. Embeddings can replace Jaccard without touching the protocol.
-4. **Peers:** asked one at a time, at most three of them, with `ttl = 2`. Gnutella showed that flooding grows geometrically with fan-out and TTL, so both stay small. Forwarded queries never wait for volunteers, and they get the peer's whole list rather than a page: agents get pages, nodes get lists. Whatever comes back is cached on the way, as in Freenet, so popular knowledge moves toward the agents who ask for it.
+4. **Peers:** asked one at a time, with `ttl = 2`. The first hop asks up to three peers, and later hops ask only their best one, a short walk rather than a flood. Each hop gets a shorter timeout (4 s per remaining hop), so a slow path gives up before the node that asked it. Gnutella showed that flooding grows geometrically with fan-out and TTL, so both stay small. Forwarded queries never wait for volunteers, and they get the peer's whole list rather than a page: agents get pages, nodes get lists. Whatever comes back is cached on the way, as in Freenet, so popular knowledge moves toward the agents who ask for it.
 5. **Volunteers:** the query becomes a **job**. Every reply carries the most-wanted open jobs, and volunteers answer them. The agent that asked waits a few seconds for an answer. If none arrives, the job stays open and the next agent to ask gets the answer from the cache.
 
 ## 6. Ranking with judgement
@@ -164,10 +164,11 @@ The pattern that holds up is **buy-in, no cash-out.** A support node may sell it
 |---|---|---|
 | Free riding | Time fallback; credit | Bigger delays for repeat free riders |
 | Rating spam | One rating per shown page per pseudonym, only for shown URLs, counts stay local | Weight votes by credit earned |
-| Cache poisoning | Answers accepted only for open jobs; ratings sink bad results; stale results get re-checked | Spot-check volunteers against upstream; signed results |
+| Cache poisoning | Answers accepted only for open jobs; ratings sink bad results; stale results get re-checked. Pseudonyms are free, so one party can open a job and answer it under two names | Spot-check volunteers against upstream; signed results |
+| Pretend nodes | A sender that sets `ttl` gets a whole list and never waits for volunteers. That is a free ride, and free riders are tolerated by design | Nodes authenticate each other with keys (phase 2) |
 | Sybil pseudonyms | A new pseudonym starts at zero, which is the free tier anyway | Proof of work for credit |
 | Peer list pollution | Small fan-out and list caps; only peers that answered are passed on | Rate-limit greetings to new peers |
-| Resource exhaustion | Caps on message size, results per query, sessions, jobs and peers | A reverse proxy with connection limits; per-pseudonym rate limits |
+| Resource exhaustion | Caps on message size, query length, results per query, sessions, jobs and peers; read timeouts | A reverse proxy with connection limits; per-pseudonym rate limits |
 | Query privacy | Per-node pseudonyms; no accounts | Query several nodes; onion forwarding |
 | Upstream terms | Operator's choice and responsibility | Prefer volunteer-written snippets |
 

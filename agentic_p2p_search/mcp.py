@@ -31,10 +31,15 @@ TOOL = {
 
 def serve(web: Client) -> None:
     sys.stdin.reconfigure(encoding="utf-8")
-    for line in sys.stdin:
-        msg = json.loads(line)
-        if "id" in msg:  # notifications need no reply
-            print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], **reply(web, msg)}), flush=True)
+    for line in filter(str.strip, sys.stdin):
+        try:
+            msg = json.loads(line)
+            if "id" not in msg:  # notifications need no reply
+                continue
+            answer = {"id": msg["id"], **reply(web, msg)}
+        except Exception:  # not JSON, not an object, or nonsense inside: say so and carry on
+            answer = {"id": None, "error": {"code": -32600, "message": "invalid request"}}
+        print(json.dumps({"jsonrpc": "2.0", **answer}), flush=True)
 
 
 def reply(web: Client, msg: dict) -> dict:

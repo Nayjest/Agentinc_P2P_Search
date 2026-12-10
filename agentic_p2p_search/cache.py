@@ -16,8 +16,8 @@ FIELDS = ("url", "title", "snippet")
 
 
 def norm(q) -> str:
-    """One query, one key: lowercase, single-spaced."""
-    return " ".join(str(q).lower().split())
+    """One query, one key: lowercase, single-spaced, at most 256 characters."""
+    return " ".join(str(q)[:1000].lower().split())[:256]
 
 
 def clean(results) -> list[dict]:
@@ -46,14 +46,16 @@ class Cache:
         self.size = size
         self.lock = threading.Lock()
 
-    def put(self, q: str, results) -> None:
+    def put(self, q: str, results, t=None) -> None:
+        """Add results to q. `t` says when a source vouched for them: now, unless told otherwise."""
         if not (results := clean(results)):
             return
         with self.lock:
             hits = self.data.setdefault(q, {})
             for r in results:
                 if r["url"] in hits or len(hits) < 100:  # a query keeps at most 100 results
-                    hits.setdefault(r["url"], {**r, "likes": 0, "views": 0})["t"] = time.time()  # counts stay local
+                    hit = hits.setdefault(r["url"], {**r, "likes": 0, "views": 0})  # counts stay local
+                    hit["t"] = time.time() if t is None else t
             self.data.move_to_end(q)
             while len(self.data) > self.size:
                 self.data.popitem(last=False)
@@ -61,6 +63,8 @@ class Cache:
     def get(self, q: str) -> list[dict]:
         """Results for q, best first."""
         with self.lock:
+            if q in self.data:
+                self.data.move_to_end(q)  # recently used
             return [public(h) for h in sorted(self.data.get(q, {}).values(), key=score, reverse=True)]
 
     def age(self, q: str) -> float:

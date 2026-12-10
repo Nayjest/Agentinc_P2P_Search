@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import random
+import signal
 import threading
 import time
 from collections import OrderedDict
@@ -24,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .cache import Cache, clean, norm
-from .client import Client
+from .client import Client, known_nodes
 
 PAGE = 10  # results per page for agents; nodes get whole lists
 TTL = 2  # hops a query may travel
@@ -48,7 +49,8 @@ class Node:
         self.sessions = OrderedDict()  # (who, q) -> what we showed them
         self.wanted = {}  # q -> how many asked; offered to volunteers as jobs
         self.lock = threading.Condition()
-        self.peers = Client(peers, backward=self.local, me=url, timeout=5)  # to peers, we are a client
+        peers = known_nodes() if peers is None else peers
+        self.peers = Client(peers, backward=self.local, me=url, timeout=10)  # to peers, we are a client
 
     def handle(self, msg: dict) -> dict:
         """The whole protocol: one message in, one message out."""
@@ -65,9 +67,10 @@ class Node:
 
     def search(self, who, q, page=0, useful=None, ttl=TTL, wait=0.0, size=PAGE) -> list[dict]:
         s = self.session(who, q)
-        if isinstance(useful, list):  # judgement: rate what they were shown last
-            self.cache.rate(q, s["last"], set(map(str, useful)))
-            s["last"], s["paid"] = [], True
+        if isinstance(useful, list):  # judgement: rate what they were shown last, once
+            with self.lock:
+                shown, s["last"], s["paid"] = s["last"], [], True
+            self.cache.rate(q, shown, set(map(str, useful)))
         if page is None:  # rating only
             return []
         if page == 0:
@@ -90,7 +93,8 @@ class Node:
     def find(self, q, ttl, wait) -> list[dict]:
         if hits := self.local(q):
             return hits
-        if ttl > 0 and (reply := self.peers.ask({"q": q, "ttl": ttl - 1})) and reply.get("results"):
+        tries, timeout = (3 if ttl == TTL else 1), 4 * ttl  # the first hop asks a few peers, later hops one
+        if ttl > 0 and (reply := self.peers.ask({"q": q, "ttl": ttl - 1}, tries, timeout)) and reply.get("results"):
             self.cache.put(q, reply["results"])  # caching on the way back is how knowledge spreads
             return self.cache.get(q)
         with self.lock:  # nobody knows yet: it becomes a job for volunteers
@@ -107,8 +111,8 @@ class Node:
                 self.cache.put(q, self.upstream(q))  # known results keep their ratings
             except Exception as e:
                 log.warning("upstream failed for %r: %s", q, e)
-        if self.fuzzy and not self.cache.get(q):
-            self.cache.put(q, self.cache.near(q, self.fuzzy))  # from now on q earns its own ratings
+        if self.fuzzy and not self.cache.get(q):  # stored as never vouched for: the upstream gets asked next time
+            self.cache.put(q, self.cache.near(q, self.fuzzy), t=0)  # from now on q earns its own ratings
         return self.cache.get(q)
 
     def take(self, who, answers) -> None:
@@ -152,9 +156,12 @@ class Node:
         """Heartbeat: greet a random peer (it learns us, we learn its peers, we answer its jobs); save."""
         while True:
             time.sleep(every)
-            if self.peers.nodes:
-                self.peers.post(random.choice(self.peers.nodes), {})
-            self.save()
+            try:
+                if self.peers.nodes:
+                    self.peers.post(random.choice(self.peers.nodes), {})
+                self.save()
+            except Exception as e:  # e.g. the data file is locked: try again next beat
+                log.warning("heartbeat failed: %s", e)
 
     def save(self) -> None:
         if self.path:
@@ -169,12 +176,16 @@ class Node:
         node = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 10  # seconds a client may take to send its request
+
             def do_POST(self):
                 try:
-                    size = min(int(self.headers.get("Content-Length", 0)), 1 << 20)
+                    size = int(self.headers.get("Content-Length") or 0)
+                    if not 0 <= size <= 1 << 20:
+                        raise ValueError("a message is at most 1 MiB")
                     self.reply(200, node.handle(json.loads(self.rfile.read(size))))
-                except (ValueError, TypeError, AttributeError) as e:
-                    self.reply(400, {"error": str(e)})
+                except Exception as e:  # a bad message gets a 400, never a dead connection
+                    self.reply(400, {"error": str(e)[:200]})
 
             def do_GET(self):
                 q = parse_qs(urlparse(self.path).query).get("q")
@@ -194,10 +205,13 @@ class Node:
         server = ThreadingHTTPServer((host, port), Handler)
         threading.Thread(target=self.gossip, daemon=True).start()
         url = f"http://{host.replace('0.0.0.0', '127.0.0.1')}:{server.server_port}"
+        if url in self.peers.nodes:  # never be your own peer
+            self.peers.nodes.remove(url)
         if not block:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             return url
         log.info("node listening on %s", url)
+        signal.signal(signal.SIGTERM, signal.default_int_handler)  # `docker stop` saves like Ctrl+C
         try:
             server.serve_forever()
         except KeyboardInterrupt:

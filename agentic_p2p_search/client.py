@@ -16,13 +16,15 @@ import threading
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from .cache import clean
+
 BOOTSTRAP = "https://raw.githubusercontent.com/Nayjest/Agentinc_P2P_Search/main/peers.txt"
 LOCAL = "http://127.0.0.1:8765"
 
 
 class Client:
-    def __init__(self, nodes=None, backward=None, me=None, secret=None, timeout=30.0):
-        self.nodes = list(known_nodes() if nodes is None else nodes)  # best first
+    def __init__(self, nodes=None, backward=None, me=None, secret=None, timeout=60.0):
+        self.nodes = list((known_nodes() or [LOCAL]) if nodes is None else nodes)  # best first
         self.backward = backward  # q -> results; how we answer jobs
         self.me = me  # our public URL, if we are a node ourselves
         self.secret = secret or identity()
@@ -35,37 +37,40 @@ class Client:
         msg = {"q": q, "page": page} | ({"useful": list(useful)} if useful is not None else {})
         if (reply := self.ask(msg)) is None:
             raise ConnectionError("no node answered: run one, or set APS_NODES")
-        return reply["results"]
+        return clean(reply.get("results"))
 
     def rate(self, q: str, useful) -> None:
         """Rate the last page without asking for more. Costs nothing, helps everyone."""
         self.ask({"q": q, "page": None, "useful": list(useful)})
 
-    def ask(self, msg: dict) -> dict | None:
+    def ask(self, msg: dict, tries=3, timeout=None) -> dict | None:
         """Send msg to the best known node; try the next one on failure or an empty first page."""
         reply = None
-        for node in self.nodes[:3]:
-            if (answer := self.post(node, msg)) is not None:
+        for node in self.nodes[:tries]:
+            if (answer := self.post(node, msg, timeout)) is not None:
                 reply = answer
                 if answer.get("results") or msg.get("page", 0) != 0:
                     self.rank(node, first=True)  # the next page must come from the same node
                     break
         return reply
 
-    def post(self, node: str, msg: dict) -> dict | None:
+    def post(self, node: str, msg: dict, timeout=None) -> dict | None:
         body = {**msg, "id": self.id(node)} | ({"peer": self.me} if self.me else {})
         try:
             request = Request(node, json.dumps(body).encode(), {"Content-Type": "application/json"})
-            with urlopen(request, timeout=self.timeout) as response:
+            with urlopen(request, timeout=timeout or self.timeout) as response:
                 reply = json.load(response)
-        except (OSError, ValueError):
+            if not isinstance(reply, dict):
+                raise ValueError("not a message")
+        except Exception:  # whatever went wrong, that node failed us
             self.alive.discard(node)
             self.rank(node, first=False)
             return None
         self.alive.add(node)
-        self.learn(reply.get("peers", []))
-        if self.backward and reply.get("jobs") and "answers" not in msg:  # answers never beget answers: no loops
-            threading.Thread(target=self.work, args=(node, reply["jobs"]), daemon=True).start()
+        self.learn(reply.get("peers"))
+        jobs = reply.get("jobs")
+        if self.backward and isinstance(jobs, list) and jobs and "answers" not in msg:  # answers beget no answers
+            threading.Thread(target=self.work, args=(node, jobs), daemon=True).start()
         return reply
 
     def work(self, node: str, jobs: list) -> None:
@@ -93,6 +98,8 @@ class Client:
 
     def learn(self, peers) -> None:
         """Peer exchange: remember the nodes we hear about. Newcomers start at the back."""
+        if not isinstance(peers, list):
+            return
         with self.lock:
             for peer in peers:
                 url = isinstance(peer, str) and peer.startswith("http") and len(peer) < 200
@@ -107,15 +114,15 @@ class Client:
 
 
 def known_nodes() -> list[str]:
-    """$APS_NODES (comma-separated), else the public list, else a local node."""
+    """$APS_NODES (comma-separated), else the public list."""
     if env := os.environ.get("APS_NODES"):
         return env.split(",")
     try:
         with urlopen(BOOTSTRAP, timeout=5) as response:
             lines = response.read().decode().splitlines()
-        return [s for line in lines if (s := line.split("#")[0].strip())] or [LOCAL]
+        return [s for line in lines if (s := line.split("#")[0].strip())]
     except (OSError, ValueError):
-        return [LOCAL]
+        return []
 
 
 def identity() -> str:

@@ -21,6 +21,8 @@ pip install "agentic-p2p-search[ddg] @ git+https://github.com/Nayjest/Agentinc_P
 
 agentic-p2p-search node --upstream ddg --free     # a support node on :8765, backed by DuckDuckGo
 agentic-p2p-search search "vector clocks explained"
+
+python examples/playground.py                     # in a clone: a whole network at work, offline, in one process
 ```
 
 ```python

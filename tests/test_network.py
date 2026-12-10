@@ -190,10 +190,11 @@ def test_mcp_server_speaks_json_rpc_over_stdio(tmp_path):
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": search},
         {"jsonrpc": "2.0", "id": 4, "method": "nope"},
     ]
-    stdin = "".join(json.dumps(m) + "\n" for m in lines)
+    stdin = "\n5\n" + "".join(json.dumps(m) + "\n" for m in lines)  # a blank line and nonsense come first
     command = [sys.executable, "-m", "agentic_p2p_search", "mcp"]
     out = subprocess.run(command, input=stdin, capture_output=True, text=True, env=env, timeout=30)
-    init, tools, call, error = map(json.loads, out.stdout.splitlines())
+    nonsense, init, tools, call, error = map(json.loads, out.stdout.splitlines())
+    assert nonsense["error"]["code"] == -32600
     assert init["result"]["protocolVersion"] == "2025-06-18"
     assert tools["result"]["tools"][0]["name"] == "web_search"
     assert len(json.loads(call["result"]["content"][0]["text"])) == 10
@@ -260,3 +261,87 @@ def test_examples_run(capsys):
     assert "credit left: 0" in capsys.readouterr().out
     simulate = runpy.run_path(str(examples / "simulate.py"))["simulate"]
     assert simulate(0.8, 0.05, checkpoints=(0, 10))[10] > 4
+
+
+def raw_post(url, body: bytes, length=None):
+    import http.client
+    from urllib.parse import urlparse
+
+    u = urlparse(url)
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
+    conn.putrequest("POST", "/")
+    conn.putheader("Content-Length", str(len(body) if length is None else length))
+    conn.endheaders()
+    conn.send(body)
+    return conn.getresponse().status
+
+
+def test_bad_messages_get_400_not_silence():
+    _, url = start()
+    assert raw_post(url, b'{"q": "x", "ttl": 1e400}') == 400
+    assert raw_post(url, b"[]") == 400
+    assert raw_post(url, b"{}", length=-1) == 400
+
+
+def test_a_peer_speaking_nonsense_is_just_a_failed_peer():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Nonsense(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"results": 5, "peers": 5, "jobs": 5}' if "x" in self.path else b"[]")
+
+        def log_message(self, *args):
+            pass
+
+    evil = ThreadingHTTPServer(("127.0.0.1", 0), Nonsense)
+    threading.Thread(target=evil.serve_forever, daemon=True).start()
+    evil_url = f"http://127.0.0.1:{evil.server_port}"
+    node, url = start(peers=[evil_url, evil_url + "/x"])
+    assert client(url).search("q") == []
+    assert Client([evil_url + "/x", url], secret="s").search("q") == []
+    assert evil_url not in node.peers.alive
+
+
+def test_queries_are_capped():
+    node, url = start()
+    client(url).search("x" * 10_000)
+    assert len(node.jobs()[0]) == 256
+
+
+def test_a_fuzzy_stopgap_does_not_hide_the_upstream():
+    broken = True
+
+    def flaky(q):
+        if broken:
+            raise OSError("down")
+        return Engine(3)(q)
+
+    node, url = start(upstream=flaky, fuzzy=0.5)
+    node.cache.put("python asyncio tutorial", Engine(2)("python asyncio tutorial"))
+    web = client(url)
+    assert len(web.search("python asyncio guide tutorial")) == 2  # upstream down: similar queries help
+    broken = False
+    assert len(web.search("python asyncio guide tutorial")) == 5  # upstream back: asked at once
+
+
+def test_a_node_is_never_its_own_peer():
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    me = f"http://127.0.0.1:{port}"
+    node = Node(peers=[me])
+    node.serve(port, host="127.0.0.1", block=False)
+    assert node.peers.nodes == []
+
+
+def test_recently_used_queries_survive_eviction():
+    cache = Cache(size=2)
+    cache.put("a", Engine(1)("a"))
+    cache.put("b", Engine(1)("b"))
+    cache.get("a")
+    cache.put("c", Engine(1)("c"))
+    assert list(cache.data) == ["a", "c"]
